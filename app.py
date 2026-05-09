@@ -9,17 +9,23 @@ app = Flask(__name__)
 MODEL_URL = "https://huggingface.co/MdRifat287/irrigation-ai-model/resolve/main/model.pkl"
 MODEL_PATH = "model.pkl"
 
+
 if not os.path.exists(MODEL_PATH):
     urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
 
 model = joblib.load(MODEL_PATH)
 
+
 @app.route("/")
 def home():
-    return jsonify({"status": "AI Irrigation System Running"})
+    return jsonify({
+        "status": "AI Irrigation System Running"
+    })
+
 
 @app.route("/predict", methods=["POST"])
 def predict():
+
     try:
         data = request.json
 
@@ -36,22 +42,61 @@ def predict():
             if field not in data:
                 return jsonify({"error": f"Missing field: {field}"}), 400
 
-        df = pd.DataFrame([data])
+        # Normalize text
+        data["crop_type"] = data["crop_type"].lower()
+        data["season"] = data["season"].lower()
+        data["crop_health"] = data["crop_health"].lower()
 
-        yield_pred = model.predict(df)[0]
+        df = pd.DataFrame([{
+            "crop_type": data["crop_type"],
+            "season": data["season"],
+            "temperature": float(data["temperature"]),
+            "humidity": float(data["humidity"]),
+            "soil_moisture": float(data["soil_moisture"]),
+            "crop_health": data["crop_health"]
+        }])
+
+        # -------------------------
+        # AI prediction
+        # -------------------------
+        yield_percent = float(model.predict(df)[0])
 
         soil = float(data["soil_moisture"])
+        temp = float(data["temperature"])
 
-        if soil > 85:
+        # -------------------------
+        # Pump decision logic
+        # -------------------------
+        pump1 = "OFF"   # irrigation
+        pump2 = "OFF"   # drainage
+        action = "NORMAL"
+
+        if soil < 40 or yield_percent < 60:
+            pump1 = "ON"
+            action = "IRRIGATION REQUIRED"
+
+        elif soil > 85:
+            pump2 = "ON"
             action = "DRAIN WATER"
-        elif soil < 40:
-            action = "PUMP ON"
-        else:
-            action = "NO ACTION"
+
+        if temp > 38:
+            pump1 = "ON"
+            action = "HIGH TEMPERATURE WATERING"
 
         return jsonify({
-            "yield_estimate": float(yield_pred),
-            "pump_action": action
+            "crop_type": data["crop_type"],
+            "season": data["season"],
+
+            "temperature": data["temperature"],
+            "humidity": data["humidity"],
+            "soil_moisture": data["soil_moisture"],
+
+            "predicted_yield_percent": round(yield_percent, 2),
+
+            "pump1_irrigation": pump1,
+            "pump2_drainage": pump2,
+
+            "action": action
         })
 
     except Exception as e:
